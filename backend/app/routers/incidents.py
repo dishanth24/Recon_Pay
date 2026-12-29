@@ -145,6 +145,9 @@ def _build_pipeline_steps(
 
     if not has_action:
         step2_status, step2_note = "review", "REVIEW"
+    elif inv_mode == "auto_mixup":
+        step2_status = "done"
+        step2_note = "Detected by ReconPay"
     elif inv_mode == "ai_investigator":
         step2_status = "done"
         step2_note = "AI · cached" if incident.ai_cached else "AI verified"
@@ -156,9 +159,9 @@ def _build_pipeline_steps(
         {
             "step": 1,
             "key": "complaint",
-            "label": "Complaint",
+            "label": "Detection" if inv_mode == "auto_mixup" else "Complaint",
             "status": "done",
-            "note": "Received",
+            "note": "Auto-detected" if inv_mode == "auto_mixup" else "Received",
         },
         {
             "step": 2,
@@ -438,6 +441,7 @@ def _serialize_snapshot(db: Session, incident: Incident) -> dict[str, Any]:
         "status": incident.status,
         "current_step": incident.current_step,
         "selection_mode": (incident.investigation_json or {}).get("mode", "manual_selection"),
+        "detection_label": (incident.investigation_json or {}).get("badge_label"),
         "ai_cached": incident.ai_cached,
         "review_reason": incident.review_reason,
         "matched_candidate_ids": incident.matched_candidate_ids_json or [],
@@ -611,6 +615,7 @@ def list_incidents(db: Session = Depends(get_db)) -> dict[str, Any]:
                 "current_step": inc.current_step,
                 "still_owed_paise": max(0, inc.total_owed_paise - inc.total_refunded_paise),
                 "selection_mode": (inc.investigation_json or {}).get("mode", "manual_selection"),
+                "detection_label": (inc.investigation_json or {}).get("badge_label"),
                 "created_at": iso_utc(inc.created_at),
             }
             for inc in incidents

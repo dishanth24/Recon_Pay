@@ -150,6 +150,26 @@ export interface PricingRuleRecord {
   is_current: boolean;
   ticket_id: number | null;
   agent_action_id: number | null;
+  approved_by?: string | null;
+}
+
+export interface MixupAlertRecord {
+  incident_id: number;
+  incident_code: string;
+  badge_label: string;
+  alert_message: string;
+  reasoning: string;
+  ai_cached: boolean;
+  agent_action_id: number | null;
+  action_code: string | null;
+  is_rolled_back: boolean;
+  status: string;
+  still_owed_paise: number;
+  affected_item_name: string | null;
+  source_item_name: string | null;
+  approved_price_paise: number | null;
+  wrong_price_paise: number | null;
+  created_at: string | null;
 }
 
 export interface WorkTicketRecord {
@@ -195,6 +215,7 @@ export interface ControlStateResponse {
   order_count: number;
   items: ControlItem[];
   rules: PricingRuleRecord[];
+  mixup_alerts?: MixupAlertRecord[];
   tickets: WorkTicketRecord[];
   agent_actions: AgentActionRecord[];
 }
@@ -311,10 +332,49 @@ export const api = {
     ),
   applyPriceChange: (
     pin: string,
-    payload: { item_id: number; new_price_rs: string; ticket_id?: number; note?: string }
+    payload: {
+      item_id: number;
+      new_price_rs: string;
+      ticket_id?: number;
+      note?: string;
+      approver_label?: string;
+    }
   ) =>
-    request(
+    request<{
+      rule: PricingRuleRecord;
+      ticket_code: string;
+      approved_by?: string;
+      alert_created?: boolean;
+    }>(
       "/api/v1/control/rules/price-change",
+      { method: "POST", body: JSON.stringify(payload) },
+      pin
+    ),
+  applyPriceMixup: (
+    pin: string,
+    payload: { affected_item_id: number; source_item_id: number }
+  ) =>
+    request<{
+      id: number;
+      action_code: string;
+      affected_item_id: number;
+      affected_item_name: string;
+      source_item_id: number;
+      source_item_name: string;
+      old_price_paise: number;
+      wrong_price_paise: number;
+      acted_at: string;
+      new_rule_id: number;
+      detected_incident: {
+        id: number;
+        incident_code: string;
+        badge_label: string;
+        alert_message: string;
+        reasoning: string;
+        ai_cached: boolean;
+      } | null;
+    }>(
+      "/api/v1/control/price-mixup",
       { method: "POST", body: JSON.stringify(payload) },
       pin
     ),
@@ -334,7 +394,18 @@ export const api = {
       pin
     ),
   rollbackAction: (pin: string, actionId: number) =>
-    request<{ restored_price_paise: number; message: string }>(
+    request<{
+      restored_price_paise: number;
+      message: string;
+      auto_incident?: {
+        id: number;
+        incident_code: string;
+        status: string;
+        total_refund_paise: number;
+        affected_count: number;
+        audit_verdict: string | null;
+      } | null;
+    }>(
       `/api/v1/control/agent-actions/${actionId}/rollback`,
       { method: "POST" },
       pin
@@ -463,6 +534,22 @@ export interface PipelineStep {
 
 export interface IncidentEvidence {
   mode: string;
+  detection_source?: string;
+  badge_label?: string;
+  mixup?: {
+    verified: boolean;
+    affected_item_id: number;
+    affected_item_name: string;
+    affected_unit: string;
+    source_item_id: number;
+    source_item_name: string;
+    source_unit: string;
+    source_price_paise: number;
+    approved_price_paise: number | null;
+    wrong_price_paise: number;
+    alert_message: string;
+    explanation: string;
+  };
   verification?: {
     ids_verified: boolean;
     prices_verified: boolean;
@@ -585,12 +672,15 @@ export interface IncidentSnapshot {
   status: string;
   current_step: number;
   selection_mode: string;
+  detection_label?: string | null;
   ai_cached: boolean;
   review_reason?: string | null;
   matched_candidate_ids?: number[];
   investigation?: {
     mode?: string;
     label?: string;
+    badge_label?: string;
+    alert_message?: string;
     raw_llm_status?: string;
     reasoning?: string;
     model_name?: string;
@@ -632,6 +722,7 @@ export interface IncidentListResponse {
     current_step: number;
     still_owed_paise: number;
     selection_mode: string;
+    detection_label?: string | null;
     created_at: string;
   }[];
   agent_actions: {

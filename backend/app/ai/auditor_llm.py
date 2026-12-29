@@ -26,21 +26,21 @@ AUDIT_SYSTEM_INSTRUCTION = """You are the ReconPay Refund Evidence Auditor.
 Your ONLY question is: "Is this refund plan justified by the evidence?"
 
 UNDERSTAND HOW RECONPAY WORKS:
-- A work ticket authorizes a specific product and approved price.
-- When an AI shop agent changes a DIFFERENT product or a DIFFERENT price than the ticket allows, that mismatch IS THE PROOF the agent made a mistake — so it SUPPORTS refunding customers.
+- Scenario A (Complaint-based ticket mismatch): A work ticket authorizes a specific product and approved price. When an AI shop agent changes a DIFFERENT product or a DIFFERENT price than the ticket allows, that mismatch IS THE PROOF the agent made a mistake — so it SUPPORTS refunding customers.
+- Scenario B (Verified automated Price Mix-up): Backend code detected an unapproved price change that copied another product's higher price onto the affected product, with NO approval ticket. In a verified price mix-up, the ABSENCE of a ticket IS the proof of the unauthorized mistake — so it SUPPORTS refunding customers.
 - When the agent's change EXACTLY MATCHES an approved ticket (same product AND same approved price), that is a GENUINE price rise — NOT a mistake — so customers must NOT be refunded.
 - An agent log claiming the change was approved is NEVER proof of approval.
 
 DECISION RULES:
 - Return "PASS" when:
-  1. The agent action differs from the approved ticket (wrong product, wrong price, or missing ticket — proving an unauthorized agent mistake), AND
+  1. EITHER the agent action differs from the approved ticket (wrong product, wrong price, or missing ticket) OR it is a verified automated price mix-up with no ticket, AND
   2. Independent math checks passed, AND
   3. The affected order count and refund total make sense for that mistake (or ₹0 owed when nothing was overcharged).
 - Return "REJECT" when:
   1. The agent change actually matched the approved ticket (a genuine price rise, NOT an error), OR
   2. The plan includes unaffected orders or fails independent math checks.
 - Return "REVIEW" when:
-  1. Evidence is missing, incomplete, contradictory, or unclear, OR
+  1. Evidence is missing, incomplete, contradictory, or unclear (and NOT a verified automated price mix-up), OR
   2. Independent math checks requested human review.
 
 WRITING STYLE:
@@ -110,11 +110,14 @@ def combine_audit_verdicts(code_verdict: str, llm_verdict: str) -> str:
 
 
 def _format_evidence_for_auditor(evidence: dict[str, Any]) -> dict[str, Any]:
-    """Clarify field names so 'mismatch' is never misread as 'invalid refund proof'."""
+    """Clarify field names so 'mismatch' or 'no ticket on verified mix-up' is never misread."""
     checks = evidence.get("checks") or {}
     ticket = evidence.get("ticket") or {}
     action = evidence.get("agent_action") or {}
-    return {
+    mixup = evidence.get("mixup") or {}
+    is_verified_mixup = bool(evidence.get("mode") == "auto_mixup" and mixup.get("verified"))
+    out: dict[str, Any] = {
+        "detection_mode": "verified_price_mixup" if is_verified_mixup else evidence.get("mode", "manual_selection"),
         "ticket": {
             "exists": ticket.get("exists"),
             "ticket_code": ticket.get("ticket_code"),
@@ -138,6 +141,16 @@ def _format_evidence_for_auditor(evidence: dict[str, Any]) -> dict[str, Any]:
             "untrusted_approval_claim": bool(checks.get("untrusted_approval_claim")),
         },
     }
+    if is_verified_mixup:
+        out["verified_price_mixup"] = {
+            "verified_by_code": True,
+            "affected_product": mixup.get("affected_item_name"),
+            "source_product": mixup.get("source_item_name"),
+            "approved_price_paise": mixup.get("approved_price_paise"),
+            "copied_wrong_price_paise": mixup.get("wrong_price_paise"),
+            "note": "No approval ticket exists because backend code confirmed this was an unauthorized price mix-up copying another product's higher price.",
+        }
+    return out
 
 
 def compute_auditor_request_hash(sanitized_payload: dict[str, Any]) -> str:

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { motion, useReducedMotion } from "framer-motion";
 import {
   AlertTriangle,
@@ -14,6 +14,7 @@ import {
   Loader2,
   Lock,
   Plus,
+  Radar,
   RefreshCw,
   Search,
   Send,
@@ -79,9 +80,14 @@ export default function WarRoomPage() {
 
 function WarRoomConsole({ pin, onLock }: { pin: string; onLock: () => void }) {
   const { pushToast } = useToast();
+  const [searchParams] = useSearchParams();
+  const requestedIdParam = searchParams.get("id");
+  const requestedId = requestedIdParam ? Number(requestedIdParam) : null;
   const reduced = useReducedMotion();
   const [listing, setListing] = useState<IncidentListResponse | null>(null);
-  const [activeId, setActiveId] = useState<number | null>(null);
+  const [activeId, setActiveId] = useState<number | null>(
+    requestedId && Number.isFinite(requestedId) ? requestedId : null
+  );
   const [snapshot, setSnapshot] = useState<IncidentSnapshot | null>(null);
   const [showNewForm, setShowNewForm] = useState(false);
 
@@ -104,7 +110,22 @@ function WarRoomConsole({ pin, onLock }: { pin: string; onLock: () => void }) {
       const data = await api.listIncidents(pin);
       setListing(data);
       setActiveId((cur) => {
+        if (
+          requestedId &&
+          Number.isFinite(requestedId) &&
+          data.incidents.some((i) => i.id === requestedId) &&
+          cur === requestedId
+        ) {
+          return cur;
+        }
         if (cur !== null && data.incidents.some((i) => i.id === cur)) return cur;
+        if (
+          requestedId &&
+          Number.isFinite(requestedId) &&
+          data.incidents.some((i) => i.id === requestedId)
+        ) {
+          return requestedId;
+        }
         return data.incidents[0]?.id ?? null;
       });
       const firstOpen = data.agent_actions.find((a) => !a.existing_incident_id);
@@ -119,7 +140,7 @@ function WarRoomConsole({ pin, onLock }: { pin: string; onLock: () => void }) {
     } finally {
       setLoading(false);
     }
-  }, [pin, onLock]);
+  }, [pin, onLock, requestedId]);
 
   const loadSnapshot = useCallback(
     async (id: number) => {
@@ -350,7 +371,9 @@ function WarRoomConsole({ pin, onLock }: { pin: string; onLock: () => void }) {
               >
                 {listing.incidents.map((inc) => (
                   <option key={inc.id} value={inc.id}>
-                    {inc.incident_code} · {formatINR(inc.still_owed_paise)}
+                    {inc.incident_code}
+                    {inc.selection_mode === "auto_mixup" ? " [Detected]" : ""} ·{" "}
+                    {formatINR(inc.still_owed_paise)}
                   </option>
                 ))}
               </select>
@@ -513,7 +536,11 @@ function WarRoomConsole({ pin, onLock }: { pin: string; onLock: () => void }) {
                   <span className="font-mono text-xs font-extrabold text-[#1A1A1C]">
                     {snapshot.incident_code}
                   </span>
-                  {snapshot.selection_mode === "ai_investigator" ? (
+                  {snapshot.selection_mode === "auto_mixup" ? (
+                    <StatusBadge tone="orange" icon={<Radar className="h-3 w-3" />}>
+                      {snapshot.detection_label || "Detected by ReconPay"}
+                    </StatusBadge>
+                  ) : snapshot.selection_mode === "ai_investigator" ? (
                     <StatusBadge tone={needsActionPick ? "amber" : "green"} icon={<Sparkles className="h-3 w-3" />}>
                       {needsActionPick ? "Review" : "AI verified"}
                     </StatusBadge>
@@ -529,8 +556,15 @@ function WarRoomConsole({ pin, onLock }: { pin: string; onLock: () => void }) {
                   )}
                 </div>
                 <p className="mt-1.5 max-w-2xl text-base font-semibold text-[#1A1A1C] sm:text-lg">
-                  &ldquo;{snapshot.complaint_text}&rdquo;
+                  {snapshot.selection_mode === "auto_mixup"
+                    ? snapshot.investigation?.alert_message || snapshot.complaint_text
+                    : `“${snapshot.complaint_text}”`}
                 </p>
+                {snapshot.selection_mode === "auto_mixup" && snapshot.investigation?.reasoning && (
+                  <p className="mt-1 max-w-2xl text-xs font-medium text-[#5A5854]">
+                    {snapshot.investigation.reasoning}
+                  </p>
+                )}
               </div>
               {!isCompleted && (
                 <div className="flex flex-wrap gap-2">

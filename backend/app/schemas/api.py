@@ -55,6 +55,12 @@ class GenuinePriceChangeRequest(StrictModel):
     new_price_rs: str = Field(min_length=1, max_length=24)
     ticket_id: int | None = Field(default=None, gt=0)
     note: str = Field(default="", max_length=500)
+    approver_label: str = Field(default="manager", min_length=1, max_length=64)
+
+
+class PriceMixupRequest(StrictModel):
+    affected_item_id: int = Field(gt=0)
+    source_item_id: int = Field(gt=0)
 
 
 class AgentSimulateRequest(StrictModel):

@@ -348,6 +348,63 @@ def seed_grocery_if_empty(db: Session) -> DomainPack:
     return pack
 
 
+def ensure_mixup_demo_items(db: Session) -> None:
+    """Non-destructively add Apple (Rs 120/kg) and Banana (Rs 180/kg) if missing.
+
+    Never overwrites existing prices or live data on already-seeded databases.
+    """
+    pack = db.execute(
+        select(DomainPack).where(DomainPack.slug == "grocery")
+    ).scalar_one_or_none()
+    if pack is None:
+        return
+
+    catalog = _load_full_catalog()
+    target_names = ("Apple", "Banana")
+    created_any = False
+    for entry in catalog["items"]:
+        if entry["name"] not in target_names:
+            continue
+        existing = db.execute(
+            select(Item).where(
+                Item.pack_id == pack.id,
+                Item.name == entry["name"],
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            continue
+        code = entry["code"]
+        code_taken = db.execute(
+            select(Item).where(Item.pack_id == pack.id, Item.code == code)
+        ).scalar_one_or_none()
+        if code_taken is not None:
+            continue
+        item = Item(
+            pack_id=pack.id,
+            code=code,
+            name=entry["name"],
+            unit=entry["unit"],
+            category=entry.get("category", "Grocery"),
+            active=True,
+        )
+        db.add(item)
+        db.flush()
+        create_unit_price_rule(
+            db,
+            pack_id=pack.id,
+            item=item,
+            price_paise=int(entry["initial_price_paise"]),
+            source="seed",
+        )
+        created_any = True
+
+    if created_any:
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+
+
 def reset_grocery_demo(db: Session) -> DomainPack:
     # Clear dependent tables in FK-safe order.
     db.execute(delete(AuditLog))

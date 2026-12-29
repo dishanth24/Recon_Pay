@@ -10,7 +10,7 @@ from app.auth import require_manager_pin
 from app.db import get_db
 from app.engine.money import parse_rupees_to_paise
 from app.models.catalog import AgentAction, Item, PricingRule, WorkTicket, iso_utc, utcnow
-from app.models.incident import RefundPayout
+from app.models.incident import Incident, RefundPayout
 from app.models.order import Customer, Order, OrderItem, OrderPayment
 from app.schemas.api import (
     AgentSimulateRequest,
@@ -18,9 +18,16 @@ from app.schemas.api import (
     ItemCreateRequest,
     ItemUpdateRequest,
     ManualRefundRequest,
+    PriceMixupRequest,
     TicketCreateRequest,
 )
 from app.services.audit_log import record_audit_log
+from app.services.mixup import (
+    DETECTED_BY_LABEL,
+    auto_process_mixup_after_rollback,
+    detect_and_create_mixup_incident,
+    get_latest_approved_unit_price_rule,
+)
 from app.services.rules import (
     create_unit_price_rule,
     get_active_pack,
@@ -191,6 +198,49 @@ def get_control_state(db: Session = Depends(get_db)) -> dict[str, Any]:
         select(func.count(Order.id)).where(Order.pack_id == pack.id)
     ).scalar() or 0
 
+    tickets_by_id = {t.id: t for t in tickets}
+    serialized_rules = []
+    for r in rules:
+        row = serialize_rule(r)
+        tkt = tickets_by_id.get(r.ticket_id) if r.ticket_id else None
+        row["approved_by"] = tkt.created_by if (r.source == "ticket" and tkt) else None
+        serialized_rules.append(row)
+
+    mixup_incidents = db.execute(
+        select(Incident)
+        .where(Incident.pack_id == pack.id)
+        .order_by(Incident.id.desc())
+    ).scalars().all()
+    actions_by_id = {a.id: a for a in actions}
+    mixup_alerts = []
+    for inc in mixup_incidents:
+        inv = inc.investigation_json or {}
+        if inv.get("mode") != "auto_mixup":
+            continue
+        act = actions_by_id.get(inc.agent_action_id) if inc.agent_action_id else None
+        if inc.status == "completed":
+            continue
+        mixup_alerts.append(
+            {
+                "incident_id": inc.id,
+                "incident_code": inc.incident_code,
+                "badge_label": inv.get("badge_label", DETECTED_BY_LABEL),
+                "alert_message": inv.get("alert_message", inc.complaint_text),
+                "reasoning": inv.get("reasoning", ""),
+                "ai_cached": inc.ai_cached,
+                "agent_action_id": inc.agent_action_id,
+                "action_code": act.action_code if act else None,
+                "is_rolled_back": bool(act and act.reverted_by_action_id is not None),
+                "status": inc.status,
+                "still_owed_paise": max(0, inc.total_owed_paise - inc.total_refunded_paise),
+                "affected_item_name": inv.get("affected_item_name"),
+                "source_item_name": inv.get("source_item_name"),
+                "approved_price_paise": inv.get("approved_price_paise"),
+                "wrong_price_paise": inv.get("wrong_price_paise"),
+                "created_at": iso_utc(inc.created_at),
+            }
+        )
+
     return {
         "pack": {
             "id": pack.id,
@@ -203,7 +253,8 @@ def get_control_state(db: Session = Depends(get_db)) -> dict[str, Any]:
         },
         "order_count": int(order_count),
         "items": serialized_items,
-        "rules": [serialize_rule(r) for r in rules],
+        "rules": serialized_rules,
+        "mixup_alerts": mixup_alerts,
         "tickets": [
             {
                 "id": t.id,
@@ -416,6 +467,7 @@ def apply_genuine_price_change(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    approver = (payload.approver_label or "manager").strip() or "manager"
     ticket: WorkTicket | None = None
     if payload.ticket_id is not None:
         ticket = db.execute(
@@ -440,7 +492,7 @@ def apply_genuine_price_change(
             target_rule_key=item_price_rule_key(item.id),
             approved_params_json={"unit_price_paise": new_paise, "unit": item.unit},
             status="applied",
-            created_by="manager",
+            created_by=approver,
         )
         db.add(ticket)
         db.flush()
@@ -459,12 +511,171 @@ def apply_genuine_price_change(
         entity_type="pricing_rule",
         entity_id=new_rule.id,
         actor_type="manager",
-        actor_label="manager",
+        actor_label=approver,
         pack_id=pack.id,
-        payload={"item_id": item.id, "ticket_id": ticket.id, "new_price_paise": new_paise},
+        payload={
+            "item_id": item.id,
+            "ticket_id": ticket.id,
+            "new_price_paise": new_paise,
+            "approved_by": approver,
+        },
     )
     db.commit()
-    return {"rule": serialize_rule(new_rule), "ticket_code": ticket.ticket_code}
+    rule_data = serialize_rule(new_rule)
+    rule_data["approved_by"] = ticket.created_by
+    return {
+        "rule": rule_data,
+        "ticket_code": ticket.ticket_code,
+        "approved_by": ticket.created_by,
+        "alert_created": False,
+    }
+
+
+@router.post("/control/price-mixup", status_code=status.HTTP_201_CREATED)
+def apply_price_mixup(
+    payload: PriceMixupRequest, db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    """Simulate a backend glitch copying a higher-priced source item's price onto another item."""
+    if payload.affected_item_id == payload.source_item_id:
+        raise HTTPException(
+            status_code=422, detail="Select two different products for a price mix-up."
+        )
+
+    pack = get_active_pack(db)
+    affected = db.execute(
+        select(Item).where(Item.id == payload.affected_item_id, Item.pack_id == pack.id)
+    ).scalar_one_or_none()
+    if affected is None:
+        raise HTTPException(status_code=404, detail="Affected product not found.")
+    source = db.execute(
+        select(Item).where(Item.id == payload.source_item_id, Item.pack_id == pack.id)
+    ).scalar_one_or_none()
+    if source is None:
+        raise HTTPException(status_code=404, detail="Source product not found.")
+
+    affected_rule = get_current_unit_price_rule(db, pack.id, affected.id)
+    source_rule = get_current_unit_price_rule(db, pack.id, source.id)
+    if affected_rule is None or source_rule is None:
+        raise HTTPException(
+            status_code=409, detail="Both products must have an active price rule."
+        )
+
+    old_paise = int((affected_rule.params_json or {})["unit_price_paise"])
+    wrong_paise = int((source_rule.params_json or {})["unit_price_paise"])
+    if wrong_paise <= old_paise:
+        raise HTTPException(
+            status_code=422,
+            detail="Source product must have a higher price than the affected product.",
+        )
+
+    action_count = db.execute(
+        select(func.count(AgentAction.id)).where(AgentAction.pack_id == pack.id)
+    ).scalar() or 0
+    action_code = f"MIX-{action_count + 1:03d}"
+    while (
+        db.execute(
+            select(AgentAction).where(
+                AgentAction.pack_id == pack.id, AgentAction.action_code == action_code
+            )
+        ).scalar_one_or_none()
+        is not None
+    ):
+        action_code = f"MIX-{secrets.token_hex(3).upper()}"
+
+    now = utcnow()
+    summary = (
+        f"Price mix-up glitch: {affected.name} set to {source.name}'s price "
+        f"(Rs {old_paise / 100:.2f} -> Rs {wrong_paise / 100:.2f}) without approval."
+    )
+    action = AgentAction(
+        pack_id=pack.id,
+        action_code=action_code,
+        ticket_id=None,
+        agent_name="CatalogSyncGlitch",
+        action_type="update_rule",
+        claimed_approved=False,
+        summary=summary,
+        before_params_json={"unit_price_paise": old_paise, "item_id": affected.id},
+        after_params_json={
+            "unit_price_paise": wrong_paise,
+            "item_id": affected.id,
+            "source_item_id": source.id,
+            "source_item_name": source.name,
+            "source_rule_id": source_rule.id,
+            "source_price_paise": wrong_paise,
+            "mixup": True,
+        },
+        acted_at=now,
+    )
+    db.add(action)
+    db.flush()
+
+    old_rule, new_rule = create_unit_price_rule(
+        db,
+        pack_id=pack.id,
+        item=affected,
+        price_paise=wrong_paise,
+        source="agent",
+        effective_from=now,
+        ticket_id=None,
+        agent_action_id=action.id,
+    )
+    action.before_rule_id = old_rule.id if old_rule else None
+    action.after_rule_id = new_rule.id
+
+    record_audit_log(
+        db,
+        action="price_mixup.applied",
+        entity_type="agent_action",
+        entity_id=action.id,
+        actor_type="system",
+        actor_label="CatalogSyncGlitch",
+        pack_id=pack.id,
+        payload={
+            "action_code": action.action_code,
+            "affected_item_id": affected.id,
+            "affected_item_name": affected.name,
+            "source_item_id": source.id,
+            "source_item_name": source.name,
+            "old_price_paise": old_paise,
+            "wrong_price_paise": wrong_paise,
+            "acted_at": iso_utc(now),
+        },
+    )
+
+    incident = detect_and_create_mixup_incident(
+        db,
+        pack_id=pack.id,
+        action=action,
+        new_rule=new_rule,
+        preferred_source_item_id=source.id,
+    )
+    db.commit()
+
+    return {
+        "id": action.id,
+        "action_code": action.action_code,
+        "affected_item_id": affected.id,
+        "affected_item_name": affected.name,
+        "source_item_id": source.id,
+        "source_item_name": source.name,
+        "old_price_paise": old_paise,
+        "wrong_price_paise": wrong_paise,
+        "acted_at": iso_utc(now),
+        "new_rule_id": new_rule.id,
+        "detected_incident": (
+            {
+                "id": incident.id,
+                "incident_code": incident.incident_code,
+                "badge_label": DETECTED_BY_LABEL,
+                "alert_message": (incident.investigation_json or {}).get("alert_message"),
+                "reasoning": (incident.investigation_json or {}).get("reasoning"),
+                "ai_cached": incident.ai_cached,
+            }
+            if incident is not None
+            else None
+        ),
+    }
 
 
 @router.post("/control/agent-actions/simulate", status_code=status.HTTP_201_CREATED)
@@ -566,6 +777,12 @@ def simulate_agent_mistake(
             "after_paise": wrong_paise,
         },
     )
+    detected_incident = detect_and_create_mixup_incident(
+        db,
+        pack_id=pack.id,
+        action=action,
+        new_rule=new_rule,
+    )
     db.commit()
     return {
         "id": action.id,
@@ -574,6 +791,7 @@ def simulate_agent_mistake(
         "after_price_paise": wrong_paise,
         "claimed_approved": action.claimed_approved,
         "new_rule_id": new_rule.id,
+        "detected_incident_id": detected_incident.id if detected_incident else None,
     }
 
 
@@ -599,7 +817,14 @@ def rollback_agent_action(
     if item is None:
         raise HTTPException(status_code=404, detail="Target product not found.")
 
-    restore_paise = int((before_rule.params_json or {})["unit_price_paise"])
+    approved_rule = get_latest_approved_unit_price_rule(
+        db,
+        pack_id=pack.id,
+        item_id=item.id,
+        before_rule_id=action.after_rule_id,
+    )
+    restore_source = approved_rule or before_rule
+    restore_paise = int((restore_source.params_json or {})["unit_price_paise"])
     now = utcnow()
     rb_action = AgentAction(
         pack_id=pack.id,
@@ -639,6 +864,19 @@ def rollback_agent_action(
         pack_id=pack.id,
         payload={"rollback_action_id": rb_action.id, "restored_price_paise": restore_paise},
     )
+
+    auto_incident = db.execute(
+        select(Incident).where(Incident.agent_action_id == action.id)
+    ).scalar_one_or_none()
+    auto_plan = None
+    if (
+        auto_incident is not None
+        and (auto_incident.investigation_json or {}).get("mode") == "auto_mixup"
+    ):
+        auto_plan = auto_process_mixup_after_rollback(
+            db, incident=auto_incident, action=action
+        )
+
     db.commit()
     return {
         "rolled_back_action_id": action.id,
@@ -646,6 +884,18 @@ def rollback_agent_action(
         "item_id": item.id,
         "restored_price_paise": restore_paise,
         "message": "System fixed. Customers aren't.",
+        "auto_incident": (
+            {
+                "id": auto_incident.id,
+                "incident_code": auto_incident.incident_code,
+                "status": auto_incident.status,
+                "total_refund_paise": auto_plan.total_refund_paise if auto_plan else 0,
+                "affected_count": auto_plan.affected_count if auto_plan else 0,
+                "audit_verdict": auto_plan.audit_verdict if auto_plan else None,
+            }
+            if auto_incident is not None and auto_plan is not None
+            else None
+        ),
     }
 
 

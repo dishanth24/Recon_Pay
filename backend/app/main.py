@@ -10,7 +10,7 @@ from app.auth import require_manager_pin
 from app.config import get_settings
 from app.db import Base, SessionLocal, check_db_connection, engine
 from app.routers import control, incidents, me, shop
-from app.services.seed import seed_grocery_if_empty
+from app.services.seed import ensure_mixup_demo_items, seed_grocery_if_empty
 
 settings = get_settings()
 
@@ -30,6 +30,9 @@ async def lifespan(_app: FastAPI):
         Base.metadata.create_all(bind=engine)
         with SessionLocal() as db:
             seed_grocery_if_empty(db)
+    else:
+        with SessionLocal() as db:
+            ensure_mixup_demo_items(db)
     yield
 
 
