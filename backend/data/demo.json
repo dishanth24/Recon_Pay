@@ -1,0 +1,13 @@
+{
+ "correct_price_rs": 100, "wrong_price_rs": 140, "product": "Tomato",
+ "orders": [
+  {"id":1,"when":"before_error","kg":1,"paid_rs":100,"refunded_rs":0,"cancelled":false,"expect_refund_rs":0},
+  {"id":2,"when":"during_error","kg":2,"paid_rs":280,"refunded_rs":0,"cancelled":false,"expect_refund_rs":80},
+  {"id":3,"when":"during_error","kg":1,"paid_rs":140,"refunded_rs":0,"cancelled":false,"expect_refund_rs":40},
+  {"id":4,"when":"during_error","kg":3,"paid_rs":420,"refunded_rs":40,"cancelled":false,"expect_refund_rs":80},
+  {"id":5,"when":"during_error","kg":2,"paid_rs":280,"refunded_rs":0,"cancelled":true,"expect_refund_rs":0},
+  {"id":6,"when":"old_cart_after_rollback","kg":1,"paid_rs":140,"refunded_rs":0,"cancelled":false,"expect_refund_rs":40},
+  {"id":7,"when":"during_error","product":"Rice","genuine_rise":true,"paid_rs":120,"refunded_rs":0,"cancelled":false,"expect_refund_rs":0}
+ ],
+ "expected": {"affected": 4, "excluded": 3, "total_refund_rs": 240}
+}

@@ -1,0 +1,44 @@
+{
+  "slug": "grocery",
+  "name": "Grocery & Food Delivery",
+  "description": "Default Phase A domain pack for grocery orders (no tax, fees, or discounts by default).",
+  "currency": "INR",
+  "calculation_order": ["lines", "discount", "fees", "tax"],
+  "fees_are_taxed": false,
+  "default_tax_rate_bps": 0,
+  "default_fees": [],
+  "default_discounts": [],
+  "supported_error_types": [1],
+  "unit_options": ["kg", "item", "pack"],
+  "default_unit": "kg",
+  "labels": {
+    "item_singular": "Product",
+    "item_plural": "Products",
+    "order_singular": "Order",
+    "order_plural": "Orders",
+    "customer_singular": "Shopper",
+    "customer_plural": "Shoppers",
+    "action_verb": "price update"
+  },
+  "sample_items": [
+    {
+      "code": "TOMATO",
+      "name": "Tomato",
+      "unit": "kg",
+      "initial_price_paise": 10000
+    },
+    {
+      "code": "PREMIUM_TEA",
+      "name": "Premium Tea",
+      "unit": "pack",
+      "initial_price_paise": 12000
+    },
+    {
+      "code": "RICE",
+      "name": "Rice",
+      "unit": "kg",
+      "initial_price_paise": 10000
+    }
+  ],
+  "sample_complaint_hint": "Customers are complaining that tomatoes suddenly cost more than usual on recent orders."
+}
