@@ -98,4 +98,14 @@ class IncidentApproveRequest(StrictModel):
     approver_label: str = Field(default="manager", min_length=1, max_length=64)
 
 
+class LiveStep1ApproveRequest(StrictModel):
+    price_rs: str = Field(min_length=1, max_length=24)
+    approver_label: str = Field(default="Manager", min_length=1, max_length=64)
+
+
+class LiveStep3BuyRequest(StrictModel):
+    customer_name: str = Field(min_length=1, max_length=80)
+    quantity: str = Field(min_length=1, max_length=24)
+
+
 

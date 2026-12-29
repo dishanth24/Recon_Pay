@@ -1,22 +1,19 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   Bot,
   Clock,
-  ExternalLink,
   FileText,
   History,
   Loader2,
   Lock,
   Package,
-  Radar,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
   ShoppingCart,
   Undo2,
-  Zap,
 } from "lucide-react";
 import {
   api,
@@ -79,10 +76,6 @@ function ControlConsole({ pin, onLock }: { pin: string; onLock: () => void }) {
   const [gcApprover, setGcApprover] = useState("Manager");
   const [gcBusy, setGcBusy] = useState(false);
 
-  const [mixAffectedId, setMixAffectedId] = useState("");
-  const [mixSourceId, setMixSourceId] = useState("");
-  const [mixBusy, setMixBusy] = useState(false);
-
   const [tktTitle, setTktTitle] = useState("");
   const [tktItemId, setTktItemId] = useState("");
   const [tktPrice, setTktPrice] = useState("");
@@ -105,22 +98,6 @@ function ControlConsole({ pin, onLock }: { pin: string; onLock: () => void }) {
         setSimItemId((c) => c || String(ctrl.items[0].id));
         setGcItemId((c) => c || String(ctrl.items[0].id));
         setTktItemId((c) => c || String(ctrl.items[0].id));
-        const apple = ctrl.items.find((i) => i.name.toLowerCase() === "apple");
-        const banana = ctrl.items.find((i) => i.name.toLowerCase() === "banana");
-        const defaultAffected = apple || ctrl.items[0];
-        const defaultSource =
-          banana &&
-          (banana.current_price_paise ?? 0) > (defaultAffected.current_price_paise ?? 0)
-            ? banana
-            : ctrl.items.find(
-                (i) =>
-                  i.id !== defaultAffected.id &&
-                  (i.current_price_paise ?? 0) > (defaultAffected.current_price_paise ?? 0)
-              ) || ctrl.items[1];
-        setMixAffectedId((c) => c || String(defaultAffected.id));
-        if (defaultSource) {
-          setMixSourceId((c) => c || String(defaultSource.id));
-        }
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -166,49 +143,10 @@ function ControlConsole({ pin, onLock }: { pin: string; onLock: () => void }) {
     setError(null);
     try {
       const res = await api.rollbackAction(pin, actionId);
-      if (res.auto_incident) {
-        pushToast(
-          res.auto_incident.audit_verdict === "PASS" ? "green" : "amber",
-          `Rolled back · Traced ${res.auto_incident.affected_count} · Audit: ${res.auto_incident.audit_verdict || "REVIEW"}`
-        );
-      } else {
-        pushToast("amber", `${res.message}`);
-      }
+      pushToast("amber", `${res.message}`);
       await loadAll();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Rollback failed.");
-    }
-  }
-
-  async function handlePriceMixup(e: FormEvent) {
-    e.preventDefault();
-    if (!mixAffectedId || !mixSourceId) {
-      setError("Select both an affected product and a source product.");
-      return;
-    }
-    setMixBusy(true);
-    setError(null);
-    try {
-      const res = await api.applyPriceMixup(pin, {
-        affected_item_id: Number(mixAffectedId),
-        source_item_id: Number(mixSourceId),
-      });
-      if (res.detected_incident) {
-        pushToast(
-          "orange",
-          `Detected by ReconPay: ${res.detected_incident.alert_message}`
-        );
-      } else {
-        pushToast(
-          "orange",
-          `${res.action_code}: ${res.affected_item_name} set to ${formatINR(res.wrong_price_paise)}`
-        );
-      }
-      await loadAll();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Price mix-up failed.");
-    } finally {
-      setMixBusy(false);
     }
   }
 
@@ -324,17 +262,9 @@ function ControlConsole({ pin, onLock }: { pin: string; onLock: () => void }) {
   }
 
   const activeMistakes = state?.agent_actions.filter((a) => a.can_rollback) || [];
-  const mixupAlerts = state?.mixup_alerts || [];
-  const affectedMixItem = state?.items.find((i) => String(i.id) === mixAffectedId);
-  const sourceMixItem = state?.items.find((i) => String(i.id) === mixSourceId);
-  const higherSourceItems = (state?.items || []).filter(
-    (i) =>
-      i.id !== Number(mixAffectedId) &&
-      (i.current_price_paise ?? 0) > (affectedMixItem?.current_price_paise ?? 0)
-  );
 
   return (
-    <AppShell trailTone={activeMistakes.length > 0 || mixupAlerts.some((m) => !m.is_rolled_back) ? "orange" : "emerald"}>
+    <AppShell trailTone={activeMistakes.length > 0 ? "orange" : "emerald"}>
       <main className="mx-auto max-w-6xl space-y-5 px-4 pt-6 sm:px-6 sm:pt-8">
         <header className="flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -373,65 +303,7 @@ function ControlConsole({ pin, onLock }: { pin: string; onLock: () => void }) {
           </div>
         </header>
 
-        {mixupAlerts.length > 0 && (
-          <div className="space-y-2.5">
-            {mixupAlerts.map((alert) => (
-              <div
-                key={alert.incident_id}
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border-2 border-[#FF4F17] bg-[#FFF0EB] p-4 sm:p-5"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <StatusBadge tone="orange" icon={<Radar className="h-3 w-3" />}>
-                      {alert.badge_label}
-                    </StatusBadge>
-                    <span className="font-mono text-xs font-extrabold text-[#C83509]">
-                      {alert.incident_code}
-                    </span>
-                    {alert.is_rolled_back ? (
-                      <StatusBadge tone="green">Rolled back · {alert.status}</StatusBadge>
-                    ) : (
-                      <StatusBadge tone="orange">Live overcharge</StatusBadge>
-                    )}
-                  </div>
-                  <p className="mt-1.5 text-sm font-extrabold text-[#1A1A1C]">
-                    {alert.alert_message}
-                    {alert.wrong_price_paise !== null && alert.approved_price_paise !== null && (
-                      <span className="ml-2 font-mono text-[#C83509]">
-                        ({formatINR(alert.wrong_price_paise)} vs {formatINR(alert.approved_price_paise)})
-                      </span>
-                    )}
-                  </p>
-                  {alert.reasoning && (
-                    <p className="mt-1 text-xs font-medium text-[#5A5854]">{alert.reasoning}</p>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {!alert.is_rolled_back && alert.agent_action_id !== null && (
-                    <BubbleButton
-                      type="button"
-                      onClick={() => void handleRollback(alert.agent_action_id!)}
-                      className="rounded-full bg-[#FF4F17] px-4 py-2 text-xs font-bold text-white hover:bg-[#E6420F]"
-                    >
-                      <Undo2 className="h-3.5 w-3.5" />
-                      Rollback
-                    </BubbleButton>
-                  )}
-                  <Link
-                    to={`/incident?id=${alert.incident_id}`}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1A1A1C] px-4 py-2 text-xs font-bold text-white hover:bg-[#333]"
-                  >
-                    Open War Room
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </Link>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {activeMistakes.length > 0 && mixupAlerts.every((m) => m.is_rolled_back) && (
+        {activeMistakes.length > 0 && (
           <div className="card-charcoal flex flex-wrap items-center justify-between gap-3 rounded-3xl p-4 sm:p-5">
             <div className="flex items-center gap-3">
               <ShieldAlert className="h-5 w-5 shrink-0 text-[#FF6A3D]" />
@@ -497,83 +369,7 @@ function ControlConsole({ pin, onLock }: { pin: string; onLock: () => void }) {
           </div>
         ) : state && tab === "agent" ? (
           <div className="grid gap-5 lg:grid-cols-5">
-            <div className="space-y-5 lg:col-span-2">
-              <form onSubmit={handlePriceMixup} className="space-y-3 rounded-3xl border-2 border-[#FF4F17]/35 bg-[#FFF7F4] p-5">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="flex items-center gap-2 font-display text-lg font-extrabold text-[#1A1A1C]">
-                    <Zap className="h-4 w-4 text-[#FF4F17]" />
-                    Price Mix-up
-                  </h2>
-                  <StatusBadge tone="orange">Auto-detect</StatusBadge>
-                </div>
-                <p className="text-xs font-medium text-[#5A5854]">
-                  Copies a higher-priced product&apos;s price onto another product without approval.
-                </p>
-                <div className="space-y-2.5">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[#5A5854]">
-                    Affected product
-                  </label>
-                  <select
-                    value={mixAffectedId}
-                    onChange={(e) => {
-                      const nextAffected = e.target.value;
-                      setMixAffectedId(nextAffected);
-                      const affItem = state.items.find((i) => String(i.id) === nextAffected);
-                      const nextValidSource = state.items.find(
-                        (i) =>
-                          i.id !== Number(nextAffected) &&
-                          (i.current_price_paise ?? 0) > (affItem?.current_price_paise ?? 0)
-                      );
-                      setMixSourceId(nextValidSource ? String(nextValidSource.id) : "");
-                    }}
-                    aria-label="Affected product"
-                    className="w-full rounded-xl border border-[#1A1A1C]/15 bg-white px-3 py-2.5 text-sm"
-                  >
-                    {state.items.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name} ({formatINR(item.current_price_paise)}/{item.unit})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-2.5">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[#5A5854]">
-                    Source product (higher price)
-                  </label>
-                  <select
-                    value={mixSourceId}
-                    onChange={(e) => setMixSourceId(e.target.value)}
-                    aria-label="Source product"
-                    className="w-full rounded-xl border border-[#1A1A1C]/15 bg-white px-3 py-2.5 text-sm"
-                  >
-                    {higherSourceItems.length === 0 ? (
-                      <option value="">No higher-priced product available</option>
-                    ) : (
-                      higherSourceItems.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name} ({formatINR(item.current_price_paise)}/{item.unit})
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-                {affectedMixItem && sourceMixItem && (
-                  <p className="rounded-xl bg-white px-3 py-2 font-mono text-xs font-bold text-[#C83509]">
-                    {affectedMixItem.name}: {formatINR(affectedMixItem.current_price_paise)} →{" "}
-                    {formatINR(sourceMixItem.current_price_paise)} ({sourceMixItem.name})
-                  </p>
-                )}
-                <BubbleButton
-                  type="submit"
-                  disabled={mixBusy || !mixAffectedId || !mixSourceId}
-                  className="w-full rounded-2xl bg-[#FF4F17] px-4 py-3 text-sm font-bold text-white hover:bg-[#E6420F] disabled:opacity-45"
-                >
-                  {mixBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}
-                  Trigger Price Mix-up
-                </BubbleButton>
-              </form>
-
-              <form onSubmit={handleSimulate} className="card-soft space-y-4 rounded-3xl p-5">
+            <form onSubmit={handleSimulate} className="card-soft space-y-4 rounded-3xl p-5 lg:col-span-2">
               <h2 className="font-display text-lg font-extrabold text-[#1A1A1C]">
                 Simulate Mistake
               </h2>
@@ -628,7 +424,6 @@ function ControlConsole({ pin, onLock }: { pin: string; onLock: () => void }) {
                 Apply Wrong Price
               </BubbleButton>
             </form>
-            </div>
 
             <section className="card-soft space-y-3 rounded-3xl p-5 lg:col-span-3">
               <h2 className="font-display text-lg font-extrabold text-[#1A1A1C]">

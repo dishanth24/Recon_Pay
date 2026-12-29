@@ -489,7 +489,143 @@ export const api = {
   // Public token-only customer notice
   getCustomerNotice: (token: string) =>
     request<CustomerNoticeResponse>(`/api/v1/me/${encodeURIComponent(token)}`),
+
+  // Live Detection (PIN protected)
+  getLiveState: (pin: string) => request<LiveDetectionState>("/api/v1/live/state", {}, pin),
+  liveStep1Approve: (pin: string, payload: { price_rs: string; approver_label?: string }) =>
+    request<LiveDetectionState>(
+      "/api/v1/live/step1-approve",
+      { method: "POST", body: JSON.stringify(payload) },
+      pin
+    ),
+  liveStep2Glitch: (pin: string) =>
+    request<LiveDetectionState>("/api/v1/live/step2-glitch", { method: "POST" }, pin),
+  liveStep3Buy: (pin: string, payload: { customer_name: string; quantity: string }) =>
+    request<LiveDetectionState>(
+      "/api/v1/live/step3-buy",
+      { method: "POST", body: JSON.stringify(payload) },
+      pin
+    ),
+  liveStep3FixPrice: (pin: string) =>
+    request<LiveDetectionState>("/api/v1/live/step3-fix-price", { method: "POST" }, pin),
+  liveStep4Audit: (pin: string) =>
+    request<LiveDetectionState>("/api/v1/live/step4-audit", { method: "POST" }, pin),
+  liveStep4Approve: (
+    pin: string,
+    payload: { plan_id: number; plan_hash: string; approver_label?: string }
+  ) =>
+    request<LiveDetectionState>(
+      "/api/v1/live/step4-approve",
+      { method: "POST", body: JSON.stringify(payload) },
+      pin
+    ),
+  liveStep4Refund: (pin: string) =>
+    request<LiveDetectionState>("/api/v1/live/step4-refund", { method: "POST" }, pin),
+  liveReset: (pin: string) =>
+    request<LiveDetectionState>("/api/v1/live/reset", { method: "POST" }, pin),
 };
+
+export interface LiveProductInfo {
+  id: number;
+  code: string;
+  name: string;
+  unit: string;
+  parent_code?: string;
+  current_price_paise: number;
+}
+
+export interface LiveOrderRow {
+  order_id: number;
+  order_number: string;
+  customer_name: string;
+  customer_me_path: string | null;
+  status: string;
+  quantity_milli: number;
+  unit: string;
+  unit_price_paise: number;
+  paid_paise: number;
+  placed_at: string | null;
+}
+
+export interface LiveRefundRow {
+  plan_line_id: number;
+  order_id: number;
+  order_number: string;
+  customer_name: string;
+  customer_me_path: string | null;
+  quantity_milli: number;
+  unit: string;
+  paid_paise: number;
+  correct_total_paise: number;
+  already_refunded_paise: number;
+  refund_paise: number;
+  reason_code: string;
+  reason_text: string;
+}
+
+export interface LiveReceiptRow {
+  payout_id: number;
+  order_number: string;
+  customer_name: string;
+  customer_me_path: string | null;
+  amount_paise: number;
+  executed_at: string | null;
+}
+
+export interface LiveDetectionState {
+  products: {
+    parent: LiveProductInfo;
+    variant: LiveProductInfo;
+    source: LiveProductInfo;
+  };
+  step1: {
+    done: boolean;
+    approved_price_paise: number | null;
+    approved_at: string | null;
+    approved_by: string | null;
+  };
+  step2: {
+    unlocked: boolean;
+    done: boolean;
+    glitch_active: boolean;
+    action_id: number | null;
+    action_code: string | null;
+    expected_price_paise: number | null;
+    shop_price_paise: number;
+    alert: {
+      badge_label: string;
+      message: string;
+      explanation: string;
+      ai_cached: boolean;
+    } | null;
+  };
+  step3: {
+    unlocked: boolean;
+    fixed: boolean;
+    order_count: number;
+    orders: LiveOrderRow[];
+  };
+  step4: {
+    unlocked: boolean;
+    has_affected_orders: boolean;
+    rows: LiveRefundRow[];
+    total_paid_paise: number;
+    total_correct_paise: number;
+    total_already_refunded_paise: number;
+    total_refund_paise: number;
+    formula: string;
+    receipts: LiveReceiptRow[];
+  };
+  incident: IncidentSnapshot | null;
+  last_order?: OrderConfirmation;
+  execution?: {
+    already_executed: boolean;
+    paid_count: number;
+    skipped_count: number;
+    total_paid_now_paise: number;
+    total_refunded_paise: number;
+  };
+}
 
 export interface CustomerNoticeResponse {
   display_name: string;

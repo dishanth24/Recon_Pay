@@ -5,6 +5,7 @@ import {
   Home,
   Moon,
   PlayCircle,
+  Radar,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -48,6 +49,7 @@ export function CommandPalette() {
   const actions = useMemo(
     () => [
       { id: "home", label: "Home — Money Trail", icon: Home, run: () => navigate("/") },
+      { id: "live", label: "Live Detection (PIN)", icon: Radar, run: () => navigate("/live") },
       { id: "shop", label: "Shop (120+ items)", icon: ShoppingBag, run: () => navigate("/shop") },
       { id: "control", label: "Control Panel (PIN)", icon: Sliders, run: () => navigate("/control") },
       { id: "warroom", label: "War Room (PIN)", icon: ShieldCheck, run: () => navigate("/incident") },

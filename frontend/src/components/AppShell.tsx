@@ -6,6 +6,7 @@ import {
   Menu,
   Moon,
   PlayCircle,
+  Radar,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -18,6 +19,7 @@ import { useAppUI } from "./AppUIContext";
 
 const NAV_ITEMS = [
   { to: "/", label: "Trail", icon: Home },
+  { to: "/live", label: "Live Detection", icon: Radar },
   { to: "/shop", label: "Shop", icon: ShoppingBag },
   { to: "/control", label: "Control", icon: Sliders },
   { to: "/incident", label: "War Room", icon: ShieldCheck },
@@ -274,7 +276,7 @@ export function AppShell({
         aria-label="Mobile navigation"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#1A1A1C]/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
       >
-        <div className="mx-auto grid max-w-md grid-cols-5 gap-1 py-1.5">
+        <div className="mx-auto grid max-w-md grid-cols-6 gap-1 py-1.5">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active =
@@ -294,7 +296,7 @@ export function AppShell({
                 }`}
               >
                 <Icon className="h-4 w-4" />
-                <span>{item.label}</span>
+                <span className="truncate">{item.label === "Live Detection" ? "Live" : item.label}</span>
               </Link>
             );
           })}

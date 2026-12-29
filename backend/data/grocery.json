@@ -40,5 +40,13 @@
       "initial_price_paise": 10000
     }
   ],
+  "variant_parents": {
+    "SHIMLA_APPLE": "APPLE"
+  },
+  "live_detection_items": {
+    "parent_code": "APPLE",
+    "variant_code": "SHIMLA_APPLE",
+    "source_code": "BEANS"
+  },
   "sample_complaint_hint": "Customers are complaining that tomatoes suddenly cost more than usual on recent orders."
 }

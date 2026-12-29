@@ -27,7 +27,7 @@ Your ONLY question is: "Is this refund plan justified by the evidence?"
 
 UNDERSTAND HOW RECONPAY WORKS:
 - Scenario A (Complaint-based ticket mismatch): A work ticket authorizes a specific product and approved price. When an AI shop agent changes a DIFFERENT product or a DIFFERENT price than the ticket allows, that mismatch IS THE PROOF the agent made a mistake — so it SUPPORTS refunding customers.
-- Scenario B (Verified automated Price Mix-up): Backend code detected an unapproved price change that copied another product's higher price onto the affected product, with NO approval ticket. In a verified price mix-up, the ABSENCE of a ticket IS the proof of the unauthorized mistake — so it SUPPORTS refunding customers.
+- Scenario B (Verified automated Price Mix-up or Variant Price Mismatch): Backend code detected an unapproved price change that copied another product's price onto the affected product (or a variant charged differently from its parent product's approved price), with NO approval ticket. In this verified case, the ABSENCE of a ticket IS the proof of the unauthorized mistake — so it SUPPORTS refunding customers.
 - When the agent's change EXACTLY MATCHES an approved ticket (same product AND same approved price), that is a GENUINE price rise — NOT a mistake — so customers must NOT be refunded.
 - An agent log claiming the change was approved is NEVER proof of approval.
 
@@ -144,11 +144,13 @@ def _format_evidence_for_auditor(evidence: dict[str, Any]) -> dict[str, Any]:
     if is_verified_mixup:
         out["verified_price_mixup"] = {
             "verified_by_code": True,
+            "detection_source": evidence.get("detection_source", "auto_mixup"),
+            "parent_product": mixup.get("parent_item_name"),
             "affected_product": mixup.get("affected_item_name"),
             "source_product": mixup.get("source_item_name"),
             "approved_price_paise": mixup.get("approved_price_paise"),
             "copied_wrong_price_paise": mixup.get("wrong_price_paise"),
-            "note": "No approval ticket exists because backend code confirmed this was an unauthorized price mix-up copying another product's higher price.",
+            "note": "No approval ticket exists because backend code confirmed an unauthorized mismatch against the approved/parent price.",
         }
     return out
 

@@ -7,6 +7,7 @@ import { ToastProvider } from "./components/Toast";
 import { TryToCheatModal } from "./components/TryToCheatModal";
 import ControlPage from "./pages/ControlPage";
 import LandingPage from "./pages/LandingPage";
+import LiveDetectionPage from "./pages/LiveDetectionPage";
 import MePage from "./pages/MePage";
 import ShopPage from "./pages/ShopPage";
 import WarRoomPage from "./pages/WarRoomPage";
@@ -34,6 +35,7 @@ export default function App() {
           <Route path="/" element={<LandingPage />} />
           <Route path="/welcome" element={<WelcomePage />} />
           <Route path="/shop" element={<ShopPage />} />
+          <Route path="/live" element={<LiveDetectionPage />} />
           <Route path="/control" element={<ControlPage />} />
           <Route path="/incident" element={<WarRoomPage />} />
           <Route path="/me/:token" element={<MePage />} />

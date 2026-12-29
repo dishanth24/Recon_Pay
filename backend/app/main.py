@@ -9,7 +9,9 @@ import app.models  # noqa: F401
 from app.auth import require_manager_pin
 from app.config import get_settings
 from app.db import Base, SessionLocal, check_db_connection, engine
-from app.routers import control, incidents, me, shop
+from app.routers import control, incidents, live, me, shop
+from app.services.live_detection import ensure_live_detection_items
+from app.services.rules import get_active_pack
 from app.services.seed import ensure_mixup_demo_items, seed_grocery_if_empty
 
 settings = get_settings()
@@ -29,10 +31,12 @@ async def lifespan(_app: FastAPI):
     if not ready:
         Base.metadata.create_all(bind=engine)
         with SessionLocal() as db:
-            seed_grocery_if_empty(db)
+            pack = seed_grocery_if_empty(db)
+            ensure_live_detection_items(db, pack)
     else:
         with SessionLocal() as db:
             ensure_mixup_demo_items(db)
+            ensure_live_detection_items(db, get_active_pack(db))
     yield
 
 
@@ -55,6 +59,7 @@ app.include_router(shop.router)
 app.include_router(me.router)
 app.include_router(control.router)
 app.include_router(incidents.router)
+app.include_router(live.router)
 
 
 @app.get("/health")
