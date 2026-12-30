@@ -25,18 +25,19 @@ export function OwedCounter({
   owedPlanPaise?: number;
 }) {
   const reduced = useReducedMotion();
-  const [displayPaise, setDisplayPaise] = useState(stillOwedPaise);
-  const prevRef = useRef(stillOwedPaise);
+  const targetPaise = completed ? owedPlanPaise : stillOwedPaise;
+  const [displayPaise, setDisplayPaise] = useState(targetPaise);
+  const prevRef = useRef(targetPaise);
 
   useEffect(() => {
     if (reduced) {
-      setDisplayPaise(stillOwedPaise);
-      prevRef.current = stillOwedPaise;
+      setDisplayPaise(targetPaise);
+      prevRef.current = targetPaise;
       return;
     }
     const start = prevRef.current;
-    const end = stillOwedPaise;
-    prevRef.current = stillOwedPaise;
+    const end = targetPaise;
+    prevRef.current = targetPaise;
     if (start === end) {
       setDisplayPaise(end);
       return;
@@ -52,7 +53,7 @@ export function OwedCounter({
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, [stillOwedPaise, reduced]);
+  }, [targetPaise, reduced]);
 
   const tone = !hasPlan
     ? "neutral"
